@@ -31,7 +31,7 @@ Model klasyfikuje obraz do jednej z 6 kategorii (kolejność odpowiada indeksom 
 
 | Warstwa | Technologia |
 | --- | --- |
-| Frontend | React.js (katalog `PCB_Flaw_Detection_UI`) |
+| Frontend | React / Next.js, React-Bootstrap (katalog `frontend`) |
 | Backend | Python, Flask, Flask-CORS |
 | Model | TensorFlow 2.20 / Keras (transfer learning: EfficientNetB0, MobileNetV2) |
 | Przetwarzanie obrazów i ocena | Pillow, OpenCV, NumPy, scikit-learn, matplotlib, seaborn |
@@ -40,7 +40,7 @@ Model klasyfikuje obraz do jednej z 6 kategorii (kolejność odpowiada indeksom 
 
 ```
 .
-├── PCB_Flaw_Detection_UI/        # frontend (React)
+├── frontend/                     # interfejs użytkownika (Next.js / React)
 ├── models/                       # wytrenowane modele (m.in. MobileNetV2 .keras)
 └── backend/
     ├── main.py                   # serwer Flask (endpoint do klasyfikacji)
@@ -89,16 +89,17 @@ Serwer startuje domyślnie pod `http://127.0.0.1:5000`. Do działania potrzebny 
 
 ### Frontend
 
-Wymagany jest [Node.js](https://nodejs.org/).
+Wymagany jest [Node.js](https://nodejs.org/) w wersji 20.9 lub nowszej.
 
 ```bash
-cd PCB_Flaw_Detection_UI
+cd frontend
 npm install
-npm run build
-npm run start
+npm run dev
 ```
 
-> Katalog `PCB_Flaw_Detection_UI` jest w repozytorium zapisany jako osobny wpis (gitlink), więc po zwykłym sklonowaniu może być pusty. Jeśli tak jest u Ciebie, pobierz kod interfejsu osobno.
+Aplikacja będzie dostępna pod `http://localhost:3000`. Do produkcyjnego uruchomienia użyj `npm run build`, a następnie `npm run start`.
+
+Frontend wysyła zdjęcia na adres `http://127.0.0.1:5000/`, więc backend musi działać, zanim klikniesz przesyłanie. Obie części uruchamiaj w osobnych terminalach.
 
 ## API
 
