@@ -37,7 +37,7 @@ export default function UploadComponent() {
 
             for (let i = 0; i < selectedFiles.length; i++) {
                 const form = new FormData();
-                form.append("file", selectedFiles[i]);
+                form.append("files", selectedFiles[i]);
                 const res = await fetch("http://127.0.0.1:5000/", {
                     method: "POST",
                     body: form,
