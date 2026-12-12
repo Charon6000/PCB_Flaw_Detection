@@ -1,61 +1,210 @@
-# PCB_Flaw_Detection
+# PCB Flaw Detection
 
-## Opis programu
-Program wykorzystuje struktury uczenia maszynowego do tworzenia modelu AI stwierdzającego rodzaj uszkodzenia płyty PCB. Porozumiewa się przy tym z użytkownikiem za pomocą przyjaznego interfejsu na stronie internetowej.
+Aplikacja webowa, która na podstawie zdjęcia płytki drukowanej (PCB) rozpoznaje rodzaj defektu za pomocą sieci neuronowej. Użytkownik wysyła obraz przez interfejs w React, a backend w Flasku zwraca prawdopodobieństwo każdej z sześciu klas wad.
 
-## Użyte technologie
-- Do odpowiedniej komunikacji z użytkownikiem użyliśmy środowiska React.js, które oprócz prostoty i szybkości pracy pozwala na połączenie z serwerem. React jest rozwiązaniem często używanym na hackathonach, ponieważ 
-jest samohostowany oraz umożliwia podział projektu na komponenty dające przejrzystość kodu.
-- Jako środowisko hostujące serwer użyliśmy tailwinda ze względu na jego prostote i możliwość używania języka python, który jest najbardziej popularny jeśli chodzi o tworzenie modeli AI.
-- Aby stworzyć model sztucznej inteligencji należy używać algorytmów uczenia maszynowago. Rozwiązaniem stworzonym do pracy na grafikach jest TensorFlow, z dodatkowym zintegrowanym API - Keras. Dzięki niemu możliwe było szybkie wyszkolenie modelu bez konieczności posiadania wiedzy z zakresu matematyki. Tensorflow posiada również wiele poradników i świetną dokumentacje, co ostatecznie zadecydowało o jego użyciu.
+## Spis treści
 
-## Jak uruchomić program
-Program działa na 2 płaszczyznach - Frontend (React.js) i Backend (Flask).
-- W folderze backend należy stworzyć środowisko wirtualne ``` python -m venv venv ```, a następnie w nie wejść ```venv/Scripts/activate``` (Windows) albo ```venv/bin/activate``` (Linux) i pobrać wymagane biblioteki z pliku requirements.txt ```pip install -r requirements.txt```. W celu uruchomienia serwera należy użyć polecenie ```flask --app main.py run``` aby uruchomić główny plik operacyjny.
+- [Rozpoznawane defekty](#rozpoznawane-defekty)
+- [Stos technologiczny](#stos-technologiczny)
+- [Struktura repozytorium](#struktura-repozytorium)
+- [Uruchomienie](#uruchomienie)
+- [API](#api)
+- [Zbiór danych](#zbiór-danych)
+- [Trenowanie i ocena modelu](#trenowanie-i-ocena-modelu)
+- [Testy](#testy)
+- [Analiza zbioru danych (SWOT)](#analiza-zbioru-danych-swot)
 
-- W folderze PCB_Flaw_Detection_UI po pobraniu Node.js, należy wykonać komende ```npm install``` oraz zbudować ```npm run build``` i uruchomić projekt ```npm run start```.
+## Rozpoznawane defekty
 
-## Zbiory danych:
-- Użyto zestawu danych: 
-https://www.kaggle.com/datasets/norbertelter/pcb-defect-dataset/data
+Model klasyfikuje obraz do jednej z 6 kategorii (kolejność odpowiada indeksom wyjść modelu):
 
-- Zbiory znajdują się odpowiednio w folderach testing_data i training_data gdzie przeznaczone są do testowania i trenowania modelu AI.
+| Indeks | Klasa | Opis |
+| --- | --- | --- |
+| 0 | `mouse_bite` | wgryzienia w krawędzi ścieżki |
+| 1 | `spur` | wypustki, nadmiarowa miedź przy ścieżce |
+| 2 | `missing_hole` | brakujący otwór |
+| 3 | `short` | zwarcie między ścieżkami |
+| 4 | `open_circuit` | przerwany obwód |
+| 5 | `spurious_copper` | zbędna miedź |
 
-Wyszczególnione wady konstrukcyjne:
-- mouse bites
-- defekty na ścieżkach
-- braki produkcyjne
-- spięcia
-- przerwanie obwodu
-- błędy miedzi
+## Stos technologiczny
 
-### Mocne strony:
-- wysoka jakość obrazów, którą można skalować
-- różnorodność problemów ukazanych na obrazach
-- popularny typ jpg
-- ogromna ilość plików
-- darmowy dostęp do plików po zalogowaniu
+| Warstwa | Technologia |
+| --- | --- |
+| Frontend | React.js (katalog `PCB_Flaw_Detection_UI`) |
+| Backend | Python, Flask, Flask-CORS |
+| Model | TensorFlow 2.20 / Keras (transfer learning: EfficientNetB0, MobileNetV2) |
+| Przetwarzanie obrazów i ocena | Pillow, OpenCV, NumPy, scikit-learn, matplotlib, seaborn |
 
-### Szanse:
-- możliwa łatwa aktualizacja danych
-- możliwe łatwe rozszerzenie danych o nowe przypadki
+## Struktura repozytorium
 
-### Słabe strony:
-- pliki zajmują sporo miejsca
-- pliki nie mają nałożonych efektów ułatwiających postrzeganie defektów przez co trzeba je modyfikować
-- niektóre zdjęcia mogą posiadać więcej niż jeden defekt co może wprowadzać model w błąd
-- dane nie są posortowane kategoriami przez co trzeba to robić kodem
-- przypadki defektów trudne do wykrycia (mouse_bite i open_circuit)
+```
+.
+├── PCB_Flaw_Detection_UI/        # frontend (React)
+├── models/                       # wytrenowane modele (m.in. MobileNetV2 .keras)
+└── backend/
+    ├── main.py                   # serwer Flask (endpoint do klasyfikacji)
+    ├── classify_many.py          # klasyfikacja obrazów z katalogu tymczasowego
+    ├── classification.py         # budowa i pierwsze trenowanie prostej sieci CNN
+    ├── train.py                  # douczanie istniejącego modelu
+    ├── check_prediction.py       # ocena modelu, macierz pomyłek
+    ├── requirements.txt
+    ├── models/                   # modele używane przez backend (model.h5, model1.h5)
+    ├── image_prep/               # sortowanie danych, przygotowanie zbiorów, trening
+    │   ├── sorting.py            # sortowanie plików do folderów klas
+    │   ├── prepare_datasets.py   # tf.data: balansowanie klas, augmentacja
+    │   ├── preparation.py
+    │   ├── training.py           # trening i fine-tuning (EfficientNetB0)
+    │   └── image_display.py      # podgląd obrazów ze zbioru
+    ├── training/                 # eksperymenty treningowe i zwiększanie kontrastu
+    │   ├── contrast.py
+    │   ├── olo_init.py
+    │   ├── olo_trening.py
+    │   └── olo_ultimate.py       # MobileNetV2 na obrazach o zwiększonym kontraście
+    └── tests/                    # testy pytest
+```
 
-### Zagrożenia:
-- możliwe późniejsze nałożenie licencji przez twórcę
-- możliwe zawieszenie dostępu do plików przez twórcę
+## Uruchomienie
 
-## Utworzenie modelu
-Aby utworzyć model należy uruchomić program classification.py ```python classification.py``` znajdujący się w folderze backend. Model o nazwie "model.h5" pojawi się w folderze ```backend/models```.
+Aplikacja składa się z dwóch części: backendu (Flask) i frontendu (React).
 
-## Trenowanie modelu
-Aby trenować model należy uruchomić program train.py ```python train.py``` znajdujący się w folderze backend. Program przeprowadzi domyślnie 200 szkoleń na zbiorze ```training_data``` zawierającym ponad 1000 zdjęć testowych.
+### Backend
 
-## Sprawdzanie modelu
-Aby sprawdzić jakość modelu należy uruchomić program check_prediction.py ```python check_prediction.py``` znajdujący się w folderze backend. Program sprawdzi dokładność modelu dla danych, które są dla neigo zupełnie obce.
+Wymagany jest Python 3 zgodny z TensorFlow 2.20.
+
+```bash
+cd backend
+python -m venv venv
+
+# Windows
+venv\Scripts\activate
+# Linux / macOS
+source venv/bin/activate
+
+pip install -r requirements.txt
+flask --app main.py run
+```
+
+Serwer startuje domyślnie pod `http://127.0.0.1:5000`. Do działania potrzebny jest plik modelu `backend/models/model.h5` (jest w repozytorium).
+
+### Frontend
+
+Wymagany jest [Node.js](https://nodejs.org/).
+
+```bash
+cd PCB_Flaw_Detection_UI
+npm install
+npm run build
+npm run start
+```
+
+> Katalog `PCB_Flaw_Detection_UI` jest w repozytorium zapisany jako osobny wpis (gitlink), więc po zwykłym sklonowaniu może być pusty. Jeśli tak jest u Ciebie, pobierz kod interfejsu osobno.
+
+## API
+
+### `POST /`
+
+Klasyfikuje przesłane zdjęcie PCB.
+
+- **Content-Type:** `multipart/form-data`
+- **Pole formularza:** `files` (plik `.jpg`, `.jpeg` lub `.png`)
+
+Przykład:
+
+```bash
+curl -X POST http://127.0.0.1:5000/ -F "files=@plytka.jpg"
+```
+
+Odpowiedź `200 OK`: prawdopodobieństwa klas zaokrąglone do dwóch miejsc po przecinku.
+
+```json
+{
+  "file_name": "plytka.jpg",
+  "mouse_bite": 0.02,
+  "spur": 0.05,
+  "missing_hole": 0.01,
+  "short": 0.88,
+  "opencircut": 0.03,
+  "spurious_copper": 0.01
+}
+```
+
+| Kod | Znaczenie |
+| --- | --- |
+| `200` | klasyfikacja zakończona |
+| `400` | brak przesłanego pliku (`{"error": "no file uploaded"}`) |
+| `500` | model nie zwrócił wyniku (`{"error": "no prediction returned"}`) |
+
+Plik jest zapisywany tymczasowo w `backend/tempFiles/` i usuwany po klasyfikacji. Klucz odpowiedzi `opencircut` (bez „i”) jest zapisany tak w kodzie, więc frontend powinien go używać w tej formie.
+
+## Zbiór danych
+
+Projekt używa zbioru [PCB Defect Dataset](https://www.kaggle.com/datasets/norbertelter/pcb-defect-dataset/data) z Kaggle (wymagane konto, aby pobrać pliki). Dane nie są częścią repozytorium (patrz `.gitignore`).
+
+Oczekiwana struktura po przygotowaniu danych:
+
+```
+backend/data/
+├── training/
+│   ├── 0_mouse_bite/
+│   ├── 1_spur/
+│   ├── 2_missing_hole/
+│   ├── 3_short/
+│   ├── 4_open_circuit/
+│   └── 5_spurious_copper/
+├── validation/   (te same podfoldery)
+└── testing/      (te same podfoldery)
+```
+
+Zbiór źródłowy nie jest podzielony na kategorie. Pliki trzeba wrzucić do `backend/data/train_to_sort`, `val_to_sort` i `test_to_sort`, a następnie uruchomić skrypt, który przeniesie je do folderów klas na podstawie nazw plików:
+
+```bash
+cd backend/image_prep
+python sorting.py
+```
+
+Opcjonalnie `backend/training/contrast.py` tworzy kopię obrazów ze zwiększonym kontrastem (katalog `data/data_contrast`), co ułatwia modelowi dostrzeganie defektów.
+
+## Trenowanie i ocena modelu
+
+Wszystkie polecenia uruchamiaj z katalogu `backend`, ponieważ ścieżki do modeli i danych są względne.
+
+| Cel | Polecenie | Efekt |
+| --- | --- | --- |
+| Utworzenie modelu bazowego | `python classification.py` | zapisuje `models/model.h5` (prosta sieć CNN) |
+| Douczanie modelu | `python train.py` | doucza `models/model.h5` na `training_data` |
+| Trening z transfer learningiem | `python image_prep/training.py` | trening głowicy i fine-tuning (EfficientNetB0) |
+| Trening MobileNetV2 | `python training/olo_ultimate.py` | zapisuje `pcb_defect_classifier_mobilenetv2.keras` |
+| Ocena modelu | `python check_prediction.py` | wyświetla macierz pomyłek |
+
+Domyślne ustawienia są w skryptach (liczba epok, rozmiar obrazu 224×224, rozmiar batcha), więc dostosuj je do swojego sprzętu. Skrypty `train.py` i `check_prediction.py` zakładają zbiór w katalogu `training_data/` w `backend`, a pozostałe skrypty korzystają z `backend/data/`.
+
+## Testy
+
+```bash
+cd backend
+pytest tests
+```
+
+Testy sprawdzają m.in., że endpoint zwraca błąd `400` bez przesłanego pliku oraz że klasyfikator domyślnie nie sortuje wyników.
+
+## Analiza zbioru danych (SWOT)
+
+**Mocne strony**
+- wysoka jakość obrazów, które można skalować
+- różnorodność defektów
+- popularny format JPG i duża liczba plików
+- darmowy dostęp po zalogowaniu
+
+**Słabe strony**
+- pliki zajmują dużo miejsca
+- obrazy bez efektów ułatwiających widoczność defektów, więc trzeba je modyfikować (np. kontrast)
+- dane nie są posortowane na kategorie
+- część zdjęć zawiera więcej niż jeden defekt, co może mylić model
+- trudne do wykrycia klasy: `mouse_bite` i `open_circuit`
+
+**Szanse**
+- łatwa aktualizacja i rozszerzanie zbioru o nowe przypadki
+
+**Zagrożenia**
+- możliwe nałożenie licencji lub zawieszenie dostępu do plików przez autora zbioru
