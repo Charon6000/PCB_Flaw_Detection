@@ -1,43 +1,55 @@
-from flask import Flask, request, jsonify
-from flask_cors import CORS
-from tensorflow.keras import layers, models 
-from pathlib import Path
-from flask import send_file
-from tensorflow.keras.models import load_model
+import logging
 import os
-from classify_many import classify_and_categorize
 
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+
+import config
+from classifier import InvalidImageError, get_classifier
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+log = logging.getLogger(__name__)
 
 app = Flask(__name__)
-CORS(app)
-@app.route("/", methods=["POST"])
+app.config["MAX_CONTENT_LENGTH"] = config.MAX_UPLOAD_MB * 1024 * 1024
+CORS(app, origins=config.CORS_ORIGINS)
+
+# Model ładujemy raz przy starcie, a nie przy każdym żądaniu.
+# Ustaw PCB_PRELOAD_MODEL=0, aby pominąć (np. w testach).
+if os.environ.get("PCB_PRELOAD_MODEL", "1") == "1":
+    get_classifier()
+    log.info("Model loaded from %s", config.MODEL_PATH)
+
+
+@app.errorhandler(413)
+def too_large(_):
+    return jsonify({"error": f"file too large (max {config.MAX_UPLOAD_MB} MB)"}), 413
+
+
+@app.get("/health")
+def health():
+    return jsonify({"status": "ok"})
+
+
+@app.post("/")
 def upload_data():
     file = request.files.get("files")
-
-    if not file:
+    if not file or not file.filename:
         return jsonify({"error": "no file uploaded"}), 400
 
-    filename = file.filename
-    save_path = os.path.join("tempFiles", filename)
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
-    file.save(save_path)
+    filename = os.path.basename(file.filename)
+    if os.path.splitext(filename)[1].lower() not in config.ALLOWED_EXTENSIONS:
+        return jsonify({"error": "unsupported file type (use .jpg, .jpeg or .png)"}), 415
 
-    # [(index, label, confidence), ...]
-    predictions = classify_and_categorize(temp_dir_name="tempFiles", model_path='models/model.h5', cleanup=True)
+    try:
+        probs = get_classifier().predict(file.read())
+    except InvalidImageError as exc:
+        return jsonify({"error": str(exc)}), 422
+    except Exception:
+        log.exception("Prediction failed for %s", filename)
+        return jsonify({"error": "prediction failed"}), 500
 
-    if not predictions:
-        return jsonify({"error": "no prediction returned"}), 500
-
-    pred_map = {label: float(conf) for (_idx, label, conf) in predictions}
-
-    result = {
-        "file_name": filename,
-        "mouse_bite": round(pred_map.get("0_mouse_bite", 0.0),2),
-        "spur": round(pred_map.get("1_spur", 0.0),2),
-        "missing_hole": round(pred_map.get("2_missing_hole", 0.0),2),
-        "short": round(pred_map.get("3_short", 0.0),2),
-        "opencircut": round(pred_map.get("4_open_circuit", 0.0),2),
-        "spurious_copper": round(pred_map.get("5_spurious_copper", 0.0),2),
-    }
-
+    result = {"file_name": filename}
+    for label, key in config.RESPONSE_KEYS.items():
+        result[key] = round(probs.get(label, 0.0), 2)
     return jsonify(result)

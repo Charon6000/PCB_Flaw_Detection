@@ -96,4 +96,5 @@ def load_and_train_final_model(input_model='models/final_model.keras',
 
     return model, history_head, history_ft, test_results
 
-load_and_train_final_model()
+if __name__ == "__main__":
+    load_and_train_final_model()

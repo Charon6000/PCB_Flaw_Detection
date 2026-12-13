@@ -1,0 +1,5 @@
+# Trenowanie i ocena modelu (dodatkowo do serwera)
+-r requirements.txt
+scikit-learn
+matplotlib
+seaborn
