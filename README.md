@@ -1,5 +1,7 @@
 # PCB Flaw Detection
 
+[![CI](https://github.com/Charon6000/PCB_Flaw_Detection/actions/workflows/ci.yml/badge.svg)](https://github.com/Charon6000/PCB_Flaw_Detection/actions/workflows/ci.yml)
+
 Aplikacja webowa, która na podstawie zdjęcia płytki drukowanej (PCB) rozpoznaje rodzaj defektu za pomocą sieci neuronowej. Użytkownik wysyła obraz przez interfejs w React, a backend w Flasku zwraca prawdopodobieństwo każdej z sześciu klas wad.
 
 ## Spis treści
@@ -100,7 +102,7 @@ npm run dev
 
 Aplikacja będzie dostępna pod `http://localhost:3000`. Do produkcyjnego uruchomienia użyj `npm run build`, a następnie `npm run start`.
 
-Frontend wysyła zdjęcia na adres `http://127.0.0.1:5000/`, więc backend musi działać, zanim klikniesz przesyłanie. Obie części uruchamiaj w osobnych terminalach.
+Frontend wysyła zdjęcia na adres `http://127.0.0.1:5000/`, więc backend musi działać, zanim klikniesz przesyłanie. Aby użyć innego adresu backendu, skopiuj `frontend/.env.example` do `frontend/.env.local` i zmień `NEXT_PUBLIC_API_URL` (po zmianie zrestartuj `npm run dev`). Obie części uruchamiaj w osobnych terminalach.
 
 ## API
 

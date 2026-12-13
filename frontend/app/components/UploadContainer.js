@@ -5,6 +5,8 @@ import Image from "next/image";
 import Loading from "./loading.js";
 import ResultContainer from "./ResultContainer.js"
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:5000/";
+
 const delay = (time) => {
     return new Promise((resolve) => {
         setTimeout(resolve, time);
@@ -38,7 +40,7 @@ export default function UploadComponent() {
             for (let i = 0; i < selectedFiles.length; i++) {
                 const form = new FormData();
                 form.append("files", selectedFiles[i]);
-                const res = await fetch("http://127.0.0.1:5000/", {
+                const res = await fetch(API_URL, {
                     method: "POST",
                     body: form,
                 });

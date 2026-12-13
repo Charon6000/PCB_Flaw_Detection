@@ -13,7 +13,7 @@ Aplikacja działa pod `http://localhost:3000`. Wymaga Node.js 20.9 lub nowszego.
 
 ## Połączenie z backendem
 
-Interfejs wysyła każde zdjęcie metodą `POST` na `http://127.0.0.1:5000/` w polu formularza `files`. Przed użyciem uruchom backend (Flask) z folderu `backend/`. Opis jest w głównym [README](../README.md).
+Interfejs wysyła każde zdjęcie metodą `POST` na adres z `NEXT_PUBLIC_API_URL` (domyślnie `http://127.0.0.1:5000/`, wzór w `.env.example`) w polu formularza `files`. Przed użyciem uruchom backend (Flask) z folderu `backend/`. Opis jest w głównym [README](../README.md).
 
 ## Skrypty
 
