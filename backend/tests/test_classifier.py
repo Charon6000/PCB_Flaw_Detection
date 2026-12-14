@@ -31,3 +31,15 @@ def test_real_model_returns_probabilities():
     assert list(probs) == clf.labels == [
         "0_mouse_bite", "1_spur", "2_missing_hole", "3_short", "4_open_circuit", "5_spurious_copper"]
     assert abs(sum(probs.values()) - 1) < 1e-3
+
+
+@pytest.mark.skipif(not config.MODEL_PATH.exists(), reason="brak pliku modelu")
+def test_real_model_gradcam_matches_predict():
+    clf = PCBClassifier()
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 200), "darkgreen").save(buf, "PNG")
+    probs = clf.predict(buf.getvalue())
+    probs_gc, overlay = clf.predict_with_gradcam(buf.getvalue(), max_side=100)
+    for label in probs:
+        assert abs(probs[label] - probs_gc[label]) < 1e-4
+    assert overlay.mode == "RGB" and max(overlay.size) == 100

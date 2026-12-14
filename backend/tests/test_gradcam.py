@@ -3,7 +3,9 @@ import tensorflow as tf
 
 import config
 from classification import build_model, build_transfer
-from gradcam import compute_gradcam_heatmap
+from PIL import Image
+
+from gradcam import compute_gradcam_heatmap, render_gradcam_overlay
 
 
 def _image(size=(64, 64)):
@@ -30,3 +32,14 @@ def test_gradcam_nested_mobilenet_depends_on_class(monkeypatch):
     h0, _, _ = compute_gradcam_heatmap(model, _image((96, 96)), class_index=0)
     h1, _, _ = compute_gradcam_heatmap(model, _image((96, 96)), class_index=1)
     assert not np.allclose(h0, h1)
+
+
+def test_render_overlay_size_and_colors():
+    heat = np.zeros((7, 7), dtype="float32")
+    heat[3, 3] = 1.0
+    overlay = render_gradcam_overlay(Image.new("RGB", (400, 200), "white"), heat, max_side=100)
+    assert overlay.size == (100, 50)
+    r, g, b = overlay.getpixel((50, 25))   # środek: gorący punkt, więc dominuje czerwień
+    assert r > b
+    r0, g0, b0 = overlay.getpixel((1, 1))   # róg: zimno, więc dominuje niebieski
+    assert b0 > r0

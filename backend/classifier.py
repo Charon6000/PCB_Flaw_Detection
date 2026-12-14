@@ -23,6 +23,7 @@ class PCBClassifier:
         self.labels = json.loads(labels_path.read_text(encoding="utf-8"))
         self.model = tf.keras.models.load_model(model_path)
         self._lock = threading.Lock()  # predict() na jednym modelu nie jest bezpieczny wątkowo
+        self._gradcam_layer = None  # warstwa dla Grad-CAM, wyszukiwana raz przy pierwszym użyciu
 
     @staticmethod
     def preprocess(image_bytes: bytes) -> np.ndarray:
@@ -45,6 +46,24 @@ class PCBClassifier:
         with self._lock:
             probs = self.model.predict(x, verbose=0)[0]
         return {label: float(p) for label, p in zip(self.labels, probs)}
+
+    def predict_with_gradcam(self, image_bytes: bytes, max_side: int = 800):
+        """Zwraca (prawdopodobieństwa, nakładka Grad-CAM jako obraz PIL) w jednym przejściu przez sieć.
+
+        Mapa dotyczy klasy o najwyższym prawdopodobieństwie. Nakładka ma dłuższy bok co najwyżej max_side px.
+        """
+        from gradcam import compute_gradcam_heatmap, find_last_conv_layer, render_gradcam_overlay
+
+        x = self.preprocess(image_bytes)
+        original = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        with self._lock:
+            if self._gradcam_layer is None:
+                self._gradcam_layer = find_last_conv_layer(self.model)
+            heatmap, _, probs = compute_gradcam_heatmap(self.model, x, target_layer=self._gradcam_layer)
+        if len(probs) != len(self.labels):
+            raise RuntimeError(f"Model ma {len(probs)} wyjść, a labels.json {len(self.labels)} klas.")
+        overlay = render_gradcam_overlay(original, heatmap, max_side=max_side)
+        return {label: float(p) for label, p in zip(self.labels, probs)}, overlay
 
 
 @lru_cache(maxsize=1)

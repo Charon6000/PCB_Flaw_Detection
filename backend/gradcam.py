@@ -74,6 +74,7 @@ def compute_gradcam_heatmap(
     img_array: np.ndarray,
     class_index: Optional[int] = None,
     layer_name: Optional[str] = None,
+    target_layer: Optional[tf.keras.layers.Layer] = None,
 ) -> Tuple[np.ndarray, int, np.ndarray]:
     """Liczy znormalizowaną mapę ciepła Grad-CAM w zakresie [0.0, 1.0].
 
@@ -82,6 +83,7 @@ def compute_gradcam_heatmap(
         img_array: Tablica o kształcie (1, H, W, 3) lub (H, W, 3) typu float32, w skali 0-255.
         class_index: Indeks klasy (domyślnie klasa o najwyższym prawdopodobieństwie).
         layer_name: Opcjonalna nazwa konkretnej warstwy konwolucyjnej.
+        target_layer: Opcjonalnie gotowa warstwa docelowa (serwer znajduje ją raz i używa ponownie).
 
     Returns:
         (heatmap_2d, predicted_class_index, probabilities)
@@ -89,10 +91,11 @@ def compute_gradcam_heatmap(
     img_batch = np.expand_dims(img_array, axis=0) if img_array.ndim == 3 else img_array
     img_tensor = tf.cast(img_batch, tf.float32)
 
-    if layer_name is not None:
-        target_layer = model.get_layer(layer_name)
-    else:
-        target_layer = find_last_conv_layer(model)
+    if target_layer is None:
+        if layer_name is not None:
+            target_layer = model.get_layer(layer_name)
+        else:
+            target_layer = find_last_conv_layer(model)
 
     with tf.GradientTape() as tape:
         conv_outputs, predictions = _forward_with_conv(model, img_tensor, target_layer)
@@ -117,33 +120,47 @@ def compute_gradcam_heatmap(
     return heatmap.astype(np.float32), pred_idx, probs
 
 
+def _jet(values: np.ndarray) -> np.ndarray:
+    """Paleta 'jet' (niebieski -> czerwony) dla wartości 0-1; zwraca tablicę (..., 3) w zakresie 0-1."""
+    r = np.clip(1.5 - np.abs(4.0 * values - 3.0), 0.0, 1.0)
+    g = np.clip(1.5 - np.abs(4.0 * values - 2.0), 0.0, 1.0)
+    b = np.clip(1.5 - np.abs(4.0 * values - 1.0), 0.0, 1.0)
+    return np.stack([r, g, b], axis=-1)
+
+
+def render_gradcam_overlay(
+    original_img: Image.Image,
+    heatmap: np.ndarray,
+    alpha: float = 0.45,
+    max_side: Optional[int] = None,
+) -> Image.Image:
+    """Nakłada mapę ciepła na obraz i zwraca wynik jako obraz PIL (bez zapisu na dysk).
+
+    max_side: opcjonalnie zmniejsza obraz tak, by dłuższy bok miał co najwyżej tyle pikseli
+    (zmniejsza rozmiar odpowiedzi API).
+    """
+    img = original_img.convert("RGB")
+    if max_side and max(img.size) > max_side:
+        scale = max_side / max(img.size)
+        img = img.resize((round(img.width * scale), round(img.height * scale)), Image.Resampling.BILINEAR)
+
+    heatmap_pil = Image.fromarray(np.uint8(np.clip(heatmap, 0.0, 1.0) * 255.0)).resize(
+        img.size, Image.Resampling.BILINEAR
+    )
+    heat = np.asarray(heatmap_pil, dtype=np.float32) / 255.0
+    overlay = (1.0 - alpha) * (np.asarray(img, dtype=np.float32) / 255.0) + alpha * _jet(heat)
+    return Image.fromarray(np.uint8(np.clip(overlay, 0.0, 1.0) * 255.0))
+
+
 def save_gradcam_overlay(
     original_img: Image.Image,
     heatmap: np.ndarray,
     output_path: Path,
     alpha: float = 0.45,
 ) -> Path:
-    """Nakłada mapę ciepła na obraz wejściowy i zapisuje wynik na dysk."""
+    """Wersja dla wiersza poleceń: zapisuje nakładkę do pliku."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    resized_orig = original_img.convert("RGB").resize(
-        (original_img.width, original_img.height),
-        Image.Resampling.BILINEAR,
-    )
-    orig_np = np.asarray(resized_orig, dtype=np.float32) / 255.0
-
-    heatmap_pil = Image.fromarray(np.uint8(heatmap * 255.0)).resize(
-        resized_orig.size,
-        Image.Resampling.BILINEAR,
-    )
-    heatmap_resized = np.asarray(heatmap_pil, dtype=np.float32) / 255.0
-
-    import matplotlib.cm as cm  # import tutaj: obliczenia Grad-CAM nie wymagają matplotlib
-
-    colormap = cm._colormaps["jet"]
-    colored_heatmap = colormap(heatmap_resized)[..., :3]
-
-    overlay = np.clip((1.0 - alpha) * orig_np + alpha * colored_heatmap, 0.0, 1.0)
-    Image.fromarray(np.uint8(overlay * 255.0)).save(output_path)
+    render_gradcam_overlay(original_img, heatmap, alpha).save(output_path)
     return output_path
 
 

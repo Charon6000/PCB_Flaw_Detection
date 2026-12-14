@@ -13,12 +13,17 @@ def client():
 
 
 class FakeClassifier:
+    PROBS = {
+        "0_mouse_bite": 0.1, "1_spur": 0.2, "2_missing_hole": 0.3,
+        "3_short": 0.25, "4_open_circuit": 0.1, "5_spurious_copper": 0.05,
+    }
+
     def predict(self, data):
         Image.open(io.BytesIO(data)).verify()  # rzuci wyjątek dla niepoprawnego obrazu
-        return {
-            "0_mouse_bite": 0.1, "1_spur": 0.2, "2_missing_hole": 0.3,
-            "3_short": 0.25, "4_open_circuit": 0.1, "5_spurious_copper": 0.05,
-        }
+        return dict(self.PROBS)
+
+    def predict_with_gradcam(self, data):
+        return self.predict(data), Image.new("RGB", (20, 10), "red")
 
 
 def _png():
@@ -41,7 +46,7 @@ def test_unsupported_extension_returns_415(client):
 
 def test_invalid_image_returns_422(client, monkeypatch):
     class Bad:
-        def predict(self, data):
+        def predict_with_gradcam(self, data):
             raise InvalidImageError("file is not a valid image")
     monkeypatch.setattr(main, "get_classifier", lambda: Bad())
     resp = client.post("/", data={"files": (io.BytesIO(b"not an image"), "a.png")})
@@ -55,7 +60,16 @@ def test_successful_prediction_has_frontend_keys(client, monkeypatch):
     body = resp.get_json()
     assert body["file_name"] == "board.png"  # bez ścieżki
     assert set(body) == {"file_name", "mouse_bite", "spur", "missing_hole",
-                         "short", "opencircut", "spurious_copper"}
+                         "short", "opencircut", "spurious_copper", "gradcam", "gradcam_class"}
+    assert body["missing_hole"] == 0.3
+    assert body["gradcam_class"] == "missing_hole"  # klasa o najwyższym prawdopodobieństwie
+    assert body["gradcam"].startswith("data:image/jpeg;base64,")
+
+
+def test_gradcam_can_be_disabled(client, monkeypatch):
+    monkeypatch.setattr(main, "get_classifier", lambda: FakeClassifier())
+    body = client.post("/?gradcam=0", data={"files": (_png(), "a.png")}).get_json()
+    assert "gradcam" not in body and "gradcam_class" not in body
     assert body["missing_hole"] == 0.3
 
 

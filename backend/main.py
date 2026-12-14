@@ -1,3 +1,5 @@
+import base64
+import io
 import logging
 import os
 
@@ -41,8 +43,13 @@ def upload_data():
     if os.path.splitext(filename)[1].lower() not in config.ALLOWED_EXTENSIONS:
         return jsonify({"error": "unsupported file type (use .jpg, .jpeg or .png)"}), 415
 
+    with_gradcam = request.args.get("gradcam", "1").lower() not in ("0", "false", "no")
+    overlay = None
     try:
-        probs = get_classifier().predict(file.read())
+        if with_gradcam:
+            probs, overlay = get_classifier().predict_with_gradcam(file.read())
+        else:
+            probs = get_classifier().predict(file.read())
     except InvalidImageError as exc:
         return jsonify({"error": str(exc)}), 422
     except Exception:
@@ -52,4 +59,9 @@ def upload_data():
     result = {"file_name": filename}
     for label, key in config.RESPONSE_KEYS.items():
         result[key] = round(probs.get(label, 0.0), 2)
+    if overlay is not None:
+        buf = io.BytesIO()
+        overlay.save(buf, format="JPEG", quality=85)
+        result["gradcam"] = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        result["gradcam_class"] = config.RESPONSE_KEYS[max(probs, key=probs.get)]
     return jsonify(result)
