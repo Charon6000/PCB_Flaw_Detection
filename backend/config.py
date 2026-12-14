@@ -6,6 +6,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 
 MODEL_PATH = Path(os.environ.get("PCB_MODEL_PATH", BASE_DIR / "models" / "model.h5"))
+MODEL_PATH_MOBILENETV2 = Path(os.environ.get("PCB_MODEL_PATH_MOBILENETV2", BASE_DIR / "models" / "model_MobileNetV2.h5"))
 LABELS_PATH = BASE_DIR / "models" / "labels.json"
 
 # Rozmiar wejścia modelu (wysokość, szerokość).
