@@ -262,3 +262,7 @@ next-env.d.ts
 backend/tempFiles/
 *.keras
 *.weights.h5
+
+# modele będące wynikiem treningu (serwer używa models/model.h5)
+backend/models/model_trained.h5
+backend/models/model_cnn.h5

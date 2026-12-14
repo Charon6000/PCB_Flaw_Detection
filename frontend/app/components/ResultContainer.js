@@ -1,14 +1,79 @@
+"use client";
+
+import { useState } from "react";
 import Image from "next/image";
 
+const labelMap = {
+    mouse_bite: "Mouse bite",
+    spur: "Spur",
+    missing_hole: "Missing hole",
+    short: "Short",
+    opencircut: "Open circuit",
+    spurious_copper: "Spurious copper",
+};
+
+// Podgląd zdjęcia z przełącznikiem: oryginał / mapa Grad-CAM (obraz przychodzi z backendu jako data URL).
+// Oryginał jest zamontowany cały czas, a mapa leży na nim jako nakładka pokazywana przez opacity.
+// Dzięki temu przełączanie nigdy nie podmienia ani nie przeładowuje zdjęcia oryginalnego.
+function PhotoPreview({ file, gradcam, gradcamClass }) {
+    const [view, setView] = useState("original");
+    // Adres blob tworzymy raz i nie unieważniamy go (revokeObjectURL w efekcie psuje obraz w trybie
+    // deweloperskim, bo React uruchamia efekty dwa razy). Przeglądarka zwalnia go przy zamknięciu strony.
+    const [originalSrc] = useState(() => URL.createObjectURL(file));
+
+    const showGradcam = view === "gradcam" && Boolean(gradcam);
+
+    return (
+        <div className="sm:w-1/3 flex-shrink-0 bg-gray-50 flex flex-col">
+            <div className="relative flex-1 min-h-48">
+                <Image
+                    src={originalSrc}
+                    height={0}
+                    width={0}
+                    alt={file.name}
+                    className="w-full h-full object-cover bg-white"
+                />
+                {gradcam && (
+                    <Image
+                        src={gradcam}
+                        height={0}
+                        width={0}
+                        loading="eager"
+                        alt={`Grad-CAM: ${file.name}`}
+                        aria-hidden={!showGradcam}
+                        className={`absolute inset-0 w-full h-full object-cover bg-white transition-opacity duration-150 ${showGradcam ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+                    />
+                )}
+            </div>
+
+            {gradcam && (
+                <div className="p-2 border-t border-gray-100 bg-white">
+                    <div className="flex rounded-lg overflow-hidden border border-gray-200 text-xs" role="group" aria-label="Image view">
+                        {[["original", "Original"], ["gradcam", "Grad-CAM"]].map(([key, label]) => (
+                            <button
+                                key={key}
+                                type="button"
+                                onClick={() => setView(key)}
+                                aria-pressed={view === key}
+                                className={`flex-1 py-1 transition-colors ${view === key ? "bg-blue-600 text-white" : "bg-white text-gray-600 hover:bg-gray-50"}`}
+                            >
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                    {showGradcam && (
+                        <p className="mt-2 text-[11px] leading-tight text-gray-500">
+                            Red areas influenced the model most
+                            {gradcamClass && labelMap[gradcamClass] ? <> for <b>{labelMap[gradcamClass]}</b></> : null}.
+                        </p>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function ResultContainer({ results = [], selectedFiles = [], handleTryAgain }) {
-    const labelMap = {
-        mouse_bite: "Mouse bite",
-        spur: "Spur",
-        missing_hole: "Missing hole",
-        short: "Short",
-        opencircut: "Open circuit",
-        spurious_copper: "Spurious copper",
-    };
 
     return (
         <div>
@@ -17,7 +82,6 @@ export default function ResultContainer({ results = [], selectedFiles = [], hand
                     {selectedFiles.map((spec, index) => {
 
                         const fileName = spec.name;
-                        const src = URL.createObjectURL(spec);
 
                         const matches = results.filter((r) => r && r.file_name === fileName);
 
@@ -27,21 +91,7 @@ export default function ResultContainer({ results = [], selectedFiles = [], hand
                                 className="flex flex-col mx-10 sm:flex-row items-stretch bg-white rounded-2xl shadow-sm overflow-hidden border border-gray-100"
                                 aria-labelledby={`photo-${index}-title`}
                             >
-                                <div className="sm:w-1/3 flex-shrink-0 bg-gray-50 object-contain grid ">
-                                    {src ? (
-                                        <Image
-                                            src={src}
-                                            height={0}
-                                            width={0}
-                                            alt={fileName}
-                                            className="w-full h-full sm:h-full md:h-full object-cover bg-white rounded"
-                                        />
-                                    ) : (
-                                        <div className="w-full h-48 sm:h-56 md:h-48 grid place-items-center text-xs text-gray-400">
-                                            No image
-                                        </div>
-                                    )}
-                                </div>
+                                <PhotoPreview file={spec} gradcam={matches[0]?.gradcam} gradcamClass={matches[0]?.gradcam_class} />
 
                                 <div className="p-4 flex-1 flex flex-col justify-between">
                                     <div>
@@ -125,12 +175,7 @@ export default function ResultContainer({ results = [], selectedFiles = [], hand
 }
 
 function summaryText(it) {
-    const defects = Object.entries(it || {}).filter(([k, v]) => {
-        console.log(k);
-        
-        if (k == "file_name") return false;
-        return Number(v) > 0;
-    });
+    const defects = Object.keys(labelMap).filter((k) => Number(it?.[k]) > 0);
 
     if (defects.length === 0) return "No defects detected";
 
