@@ -1,69 +1,65 @@
+"""Sortuje obrazy z folderów *_to_sort do folderów klas (na podstawie nazwy pliku lub folderu).
+
+Uruchom:  python image_prep/sorting.py   (z katalogu backend; działa też z innych miejsc)
+Pliki są PRZENOSZONE. Szukamy też w podfolderach (np. train_to_sort/images/...).
+"""
 import shutil
 from pathlib import Path
 
-here = Path(__file__).resolve().parent.parent / "data"
-train_sort_dir = here / "train_to_sort"
-training_dir = here / "training"
+DATA = Path(__file__).resolve().parent.parent / "data"
 
-val_sort_dir = here / "val_to_sort"
-validation_dir = here / "validation"
+SPLITS = [  # (folder z nieposortowanymi plikami, folder docelowy)
+    (DATA / "train_to_sort", DATA / "training"),
+    (DATA / "val_to_sort", DATA / "validation"),
+    (DATA / "test_to_sort", DATA / "testing"),
+]
 
-test_sort_dir = here / "test_to_sort"
-testing_dir = here / "testing"
-
-
-categories = ["0_mouse_bite", "5_spurious_copper", "1_spur", "2_missing_hole", "3_short", "4_open_circuit"]
-
-
-def safe_move_to_category(src_path: Path, category: str, target_folder: str):
-    dst_dir = target_folder / category
-    dst_dir.mkdir(parents=True, exist_ok=True)
-
-    candidates = [src_path]
-
-    for candidate in candidates:
-        if candidate.exists():
-            try:
-                shutil.move(str(candidate), str(dst_dir))
-                print(f"Moved: \n{candidate} \n-> \n{dst_dir}\n")
-                return True
-            except Exception as e:
-                print(f"Error moving {candidate} -> {dst_dir}: {e}")
-                return False
-
-    print(f"No candidate found for: {src_path} (tried: {[p.name for p in candidates]})")
-    return False
+# "spurious_copper" musi być przed "spur", bo "spur" zawiera się w "spurious".
+CATEGORIES = ["0_mouse_bite", "5_spurious_copper", "1_spur", "2_missing_hole", "3_short", "4_open_circuit"]
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
-if not train_sort_dir.exists():
-    print("Sort directory does not exist:", train_sort_dir)
-else:
-    for entry in train_sort_dir.iterdir():
-        if not entry.is_file():
+def find_category(path: Path, root: Path):
+    """Szuka nazwy klasy w nazwie pliku, a potem w nazwach folderów nad nim."""
+    parts = [path.name] + [p.name for p in path.relative_to(root).parents][:-1]
+    for text in parts:
+        text = text.lower().replace("-", "_").replace(" ", "_")
+        for cat in CATEGORIES:
+            if cat[2:] in text:
+                return cat
+    return None
+
+
+def sort_split(src_root: Path, dst_root: Path):
+    if not src_root.exists():
+        print(f"[POMINIĘTO] brak folderu: {src_root}")
+        return
+    files = [p for p in src_root.rglob("*") if p.is_file()]
+    images = [p for p in files if p.suffix.lower() in IMAGE_EXTENSIONS]
+    print(f"\n{src_root.name}: {len(files)} plików, w tym {len(images)} obrazów")
+    moved, unmatched = 0, []
+    for img in images:
+        cat = find_category(img, src_root)
+        if cat is None:
+            unmatched.append(img)
             continue
-        name = entry.name
-        for cat in categories:
-            keyword = cat[2:]
-            if keyword in name:
-                safe_move_to_category(entry, cat, training_dir)
-                break
-    for entry in val_sort_dir.iterdir():
-        if not entry.is_file():
+        dst = dst_root / cat
+        dst.mkdir(parents=True, exist_ok=True)
+        target = dst / img.name
+        if target.exists():
+            print(f"  [UWAGA] {target} już istnieje, pomijam {img}")
             continue
-        name = entry.name
-        for cat in categories:
-            keyword = cat[2:]
-            if keyword in name:
-                safe_move_to_category(entry, cat, validation_dir)
-                break
-    for entry in test_sort_dir.iterdir():
-        if not entry.is_file():
-            continue
-        name = entry.name
-        for cat in categories:
-            keyword = cat[2:]
-            if keyword in name:
-                safe_move_to_category(entry, cat, testing_dir)
-                break
+        shutil.move(str(img), str(target))
+        moved += 1
+    print(f"  przeniesiono: {moved}, bez dopasowanej klasy: {len(unmatched)}")
+    for p in unmatched[:5]:
+        print(f"    np. {p.relative_to(src_root)}")
+    if not images and files:
+        print("  Brak obrazów (.jpg/.png). Przykładowe pliki:",
+              [p.name for p in files[:5]])
 
 
+if __name__ == "__main__":
+    print(f"Folder danych: {DATA}")
+    for src, dst in SPLITS:
+        sort_split(src, dst)
