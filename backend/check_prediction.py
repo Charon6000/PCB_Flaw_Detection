@@ -2,8 +2,13 @@
 
 Uruchom z katalogu backend:
     python check_prediction.py [katalog] [--model sciezka/model1.h5] [--compare-model sciezka/model2.h5]
+                               [--output-dir results/evaluation] [--no-show]
+
+Wykresy są zapisywane do --output-dir (domyślnie results/evaluation), a bez --no-show także wyświetlane.
+Obrazy są przetwarzane tak samo jak w serwerze i podczas treningu (classifier.PCBClassifier.preprocess).
 """
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -12,6 +17,7 @@ import seaborn as sns
 import tensorflow as tf
 
 import config
+from classifier import PCBClassifier
 
 
 def _load_test_samples(test_dir: Path, labels: list[str]):
@@ -26,9 +32,7 @@ def _load_test_samples(test_dir: Path, labels: list[str]):
 
 
 def _predict_image(model, image_path: Path, img_size):
-    img = tf.keras.utils.load_img(image_path, target_size=img_size)
-    arr = tf.keras.utils.img_to_array(img)
-    arr = np.expand_dims(arr, axis=0)
+    arr = PCBClassifier.preprocess(image_path.read_bytes())
     preds = model.predict(arr, verbose=0)[0]
     return int(np.argmax(preds)), preds
 
@@ -58,7 +62,7 @@ def evaluate_model(model, samples, num_classes: int):
     }
 
 
-def plot_reports(main_res, labels, main_name, compare_res=None, compare_name="MobileNetV2"):
+def plot_reports(main_res, labels, main_name, compare_res=None, compare_name="MobileNetV2", output_dir=None, show=True):
     ticks = [label.split("_", 1)[-1] for label in labels]
     x = np.arange(len(ticks))
 
@@ -87,6 +91,9 @@ def plot_reports(main_res, labels, main_name, compare_res=None, compare_name="Mo
     axes[1].grid(axis="y", linestyle="--", alpha=0.4)
 
     plt.tight_layout()
+    if output_dir:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_dir / f"confusion_{main_name}.png", dpi=150)
 
     # 2. Porównanie z drugim modelem (np. MobileNetV2)
     if compare_res is not None:
@@ -119,8 +126,11 @@ def plot_reports(main_res, labels, main_name, compare_res=None, compare_name="Mo
         axes2[1].grid(axis="y", linestyle="--", alpha=0.4)
 
         plt.tight_layout()
+        if output_dir:
+            fig2.savefig(output_dir / f"comparison_{main_name}_vs_{compare_name}.png", dpi=150)
 
-    plt.show()
+    if show:
+        plt.show()
 
 
 def main():
@@ -128,11 +138,15 @@ def main():
     parser.add_argument("test_dir", nargs="?", default=str(config.BASE_DIR / "data" / "testing"))
     parser.add_argument("--model", default=str(config.MODEL_PATH), help="Ścieżka do głównego modelu (.h5/.keras)")
     parser.add_argument("--compare-model", default=None, help="Ścieżka do drugiego modelu (np. MobileNetV2)")
+    parser.add_argument("--output-dir", default=str(config.BASE_DIR / "results" / "evaluation"))
+    parser.add_argument("--no-show", action="store_true", help="nie wyświetlaj okien z wykresami (tylko zapis)")
     args = parser.parse_args()
 
-    labels = sorted([p.name for p in Path(args.test_dir).iterdir() if p.is_dir()]) if Path(args.test_dir).exists() else []
-    if not labels:
-        print("Nie znaleziono folderów klas w katalogu testowym.")
+    # Kolejność klas bierzemy z labels.json (tak jak serwer), a nie z folderów, więc brakujący
+    # folder klasy w zbiorze testowym nie przesuwa indeksów.
+    labels = json.loads(config.LABELS_PATH.read_text(encoding="utf-8"))
+    if not Path(args.test_dir).exists():
+        print(f"Brak katalogu testowego: {args.test_dir}")
         return
 
     samples = _load_test_samples(Path(args.test_dir), labels)
@@ -158,6 +172,8 @@ def main():
         main_name=Path(args.model).stem,
         compare_res=compare_res,
         compare_name=compare_name,
+        output_dir=Path(args.output_dir),
+        show=not args.no_show,
     )
 
 

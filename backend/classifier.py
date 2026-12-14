@@ -30,10 +30,14 @@ class PCBClassifier:
             img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         except (UnidentifiedImageError, OSError) as exc:
             raise InvalidImageError("file is not a valid image") from exc
-        # 'nearest' to domyślna interpolacja load_img z Keras - tak jak w dotychczasowym kodzie.
-        # Model oczekuje surowych pikseli 0-255 (bez dodatkowej normalizacji).
-        img = img.resize((config.IMG_SIZE[1], config.IMG_SIZE[0]), Image.NEAREST)
-        return np.expand_dims(np.asarray(img, dtype="float32"), 0)
+        # Model jest trenowany przez image_dataset_from_directory, które zmniejsza obrazy przez
+        # tf.image.resize (bilinear, bez antyaliasingu). Używamy dokładnie tego samego, żeby
+        # obrazy w trenowaniu i w serwerze były przetwarzane identycznie.
+        # Piksele zostają w skali 0-255 (normalizacja jest warstwą Rescaling wewnątrz modelu).
+        import tensorflow as tf
+
+        arr = np.asarray(img, dtype="float32")[np.newaxis]
+        return tf.image.resize(arr, config.IMG_SIZE, method="bilinear").numpy()
 
     def predict(self, image_bytes: bytes) -> dict:
         """Zwraca {nazwa_klasy: prawdopodobieństwo} w kolejności klas z labels.json."""

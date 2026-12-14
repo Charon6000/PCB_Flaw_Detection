@@ -5,7 +5,6 @@ import argparse
 from pathlib import Path
 from typing import Optional, Tuple
 
-import matplotlib.cm as cm
 import numpy as np
 import tensorflow as tf
 from PIL import Image
@@ -13,7 +12,7 @@ from PIL import Image
 import config
 
 
-def find_last_conv_layer(model: tf.keras.Model, img_size: Tuple[int, int] = (600, 600)) -> tf.keras.layers.Layer:
+def find_last_conv_layer(model: tf.keras.Model, img_size: Tuple[int, int] = tuple(config.IMG_SIZE)) -> tf.keras.layers.Layer:
     """Znajduje ostatnią warstwę zwracającą 4D feature mapę (w tym wewnątrz podmodeli)."""
     # Wymuszenie inicjalizacji kształtów tensorów po wczytaniu modelu
     if not getattr(model, "built", False) or not getattr(model, "outputs", None):
@@ -47,21 +46,27 @@ def find_last_conv_layer(model: tf.keras.Model, img_size: Tuple[int, int] = (600
     return last_4d
 
 
-def _build_grad_model(model: tf.keras.Model, target_layer: tf.keras.layers.Layer) -> tf.keras.Model:
-    """Buduje model pomocniczy zwracający (aktywacje warstwy docelowej, predykcje wyjściowe)."""
-    # Jeśli warstwa docelowa jest wewnątrz podmodelu (np. base_model), używamy jego wejścia i wyjścia
-    for layer in model.layers:
-        if isinstance(layer, tf.keras.Model) and target_layer in layer.layers:
-            sub_grad_model = tf.keras.models.Model(
-                inputs=layer.input,
-                outputs=[target_layer.output, layer.output],
-            )
-            return sub_grad_model
+def _forward_with_conv(model: tf.keras.Model, x: tf.Tensor, target_layer: tf.keras.layers.Layer):
+    """Przepuszcza dane przez model warstwa po warstwie i zwraca (aktywacje warstwy docelowej, wyjście modelu).
 
-    return tf.keras.models.Model(
-        inputs=model.input,
-        outputs=[target_layer.output, model.output],
-    )
+    Działa dla modeli o liniowym układzie warstw (obie architektury z classification.py), także gdy
+    warstwa docelowa leży wewnątrz zagnieżdżonego podmodelu (np. bazy MobileNetV2).
+    Wyjście modelu liczone jest do końca, więc gradient dotyczy wyniku konkretnej klasy.
+    """
+    conv = None
+    for layer in model.layers:
+        if isinstance(layer, tf.keras.layers.InputLayer):
+            continue
+        if isinstance(layer, tf.keras.Model) and layer is not target_layer and target_layer in layer.layers:
+            sub = tf.keras.Model(layer.input, [target_layer.output, layer.output])
+            conv, x = sub(x, training=False)
+        else:
+            x = layer(x, training=False)
+            if layer is target_layer:
+                conv = x
+    if conv is None:
+        raise ValueError(f"Warstwa {target_layer.name} nie występuje w modelu.")
+    return conv, x
 
 
 def compute_gradcam_heatmap(
@@ -74,18 +79,14 @@ def compute_gradcam_heatmap(
 
     Args:
         model: Wczytany model Keras.
-        img_array: Tablica o kształcie (1, H, W, 3) lub (H, W, 3) typu float32.
+        img_array: Tablica o kształcie (1, H, W, 3) lub (H, W, 3) typu float32, w skali 0-255.
         class_index: Indeks klasy (domyślnie klasa o najwyższym prawdopodobieństwie).
         layer_name: Opcjonalna nazwa konkretnej warstwy konwolucyjnej.
 
     Returns:
         (heatmap_2d, predicted_class_index, probabilities)
     """
-    if img_array.ndim == 3:
-        img_batch = np.expand_dims(img_array, axis=0)
-    else:
-        img_batch = img_array
-
+    img_batch = np.expand_dims(img_array, axis=0) if img_array.ndim == 3 else img_array
     img_tensor = tf.cast(img_batch, tf.float32)
 
     if layer_name is not None:
@@ -93,40 +94,22 @@ def compute_gradcam_heatmap(
     else:
         target_layer = find_last_conv_layer(model)
 
-    grad_model = _build_grad_model(model, target_layer)
-
     with tf.GradientTape() as tape:
-        conv_outputs, predictions = grad_model(img_tensor, training=False)
-        if isinstance(predictions, (list, tuple)):
-            predictions = predictions[0]
-        # Jeśli grad_model pochodzi z podmodelu, przepuszczamy przez resztę warstw modelu głównego
-        if grad_model.input is not model.input:
-            # Obliczamy pełne predykcje osobno dla wyznaczenia klasy
-            full_preds = model(img_tensor, training=False)
-            pred_idx = int(tf.argmax(full_preds[0]).numpy()) if class_index is None else int(class_index)
-            # Używamy średniej aktywacji wyjścia podmodelu jako skalarnego celu gradientu
-            target_score = tf.reduce_mean(predictions[:, pred_idx]) if predictions.shape.rank == 2 else tf.reduce_mean(predictions)
-            probs = full_preds[0].numpy()
-        else:
-            probs = predictions[0].numpy()
-            pred_idx = int(np.argmax(probs)) if class_index is None else int(class_index)
-            target_score = predictions[:, pred_idx]
+        conv_outputs, predictions = _forward_with_conv(model, img_tensor, target_layer)
+        probs = predictions[0].numpy()
+        pred_idx = int(np.argmax(probs)) if class_index is None else int(class_index)
+        class_score = predictions[:, pred_idx]
 
-        tape.watch(conv_outputs)
-
-    grads = tape.gradient(target_score, conv_outputs)
+    grads = tape.gradient(class_score, conv_outputs)
     if grads is None:
         raise RuntimeError("Gradient względem mapy cech wyniósł None. Sprawdź warstwę docelową.")
 
     # Średnia ważona kanałów po wymiarach przestrzennych (H, W)
     pooled_grads = tf.reduce_mean(grads, axis=(0, 1, 2))
-    conv_map = conv_outputs[0]
-
-    heatmap = tf.reduce_sum(conv_map * pooled_grads, axis=-1)
-    heatmap = tf.nn.relu(heatmap).numpy()
+    heatmap = tf.nn.relu(tf.reduce_sum(conv_outputs[0] * pooled_grads, axis=-1)).numpy()
 
     max_val = float(np.max(heatmap))
-    if max_val > 1e-8:
+    if max_val > 0.0:
         heatmap = heatmap / max_val
     else:
         heatmap = np.zeros_like(heatmap, dtype=np.float32)
@@ -154,6 +137,8 @@ def save_gradcam_overlay(
     )
     heatmap_resized = np.asarray(heatmap_pil, dtype=np.float32) / 255.0
 
+    import matplotlib.cm as cm  # import tutaj: obliczenia Grad-CAM nie wymagają matplotlib
+
     colormap = cm._colormaps["jet"]
     colored_heatmap = colormap(heatmap_resized)[..., :3]
 
@@ -171,9 +156,10 @@ def run_gradcam_cli(
     layer_name: Optional[str] = None,
 ) -> None:
     model = tf.keras.models.load_model(model_path, compile=False)
+    from classifier import PCBClassifier  # ten sam preprocessing co w serwerze i w treningu
+
     pil_img = Image.open(image_path).convert("RGB")
-    resized_for_model = pil_img.resize((img_size[1], img_size[0]), Image.Resampling.BILINEAR)
-    arr = np.asarray(resized_for_model, dtype=np.float32)
+    arr = PCBClassifier.preprocess(Path(image_path).read_bytes())[0]
 
     heatmap, pred_idx, probs = compute_gradcam_heatmap(
         model=model,

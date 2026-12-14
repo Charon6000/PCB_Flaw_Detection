@@ -1,8 +1,13 @@
-"""Budowa i pierwsze trenowanie prostej sieci CNN. Zapisuje models/model.h5.
+"""Budowa i trenowanie modeli od zera: własna sieć CNN albo MobileNetV2 (transfer learning).
 
-Uruchom z katalogu backend:  python classification.py [katalog_z_danymi]
+Uruchom z katalogu backend:
+    python classification.py [katalog_z_danymi] [--arch cnn|mobilenet] [--epochs 20]
+        [--batch-size 32] [--lr 0.001] [--unfreeze] [--val-dir data/validation] [--output plik.h5]
+
+Domyślnie wynik trafia do models/model_cnn.h5 (cnn) albo models/model_MobileNetV2.h5 (mobilenet),
+więc model używany przez serwer (models/model.h5) nie jest nadpisywany.
 """
-import sys
+import argparse
 from pathlib import Path
 
 from tensorflow.keras import layers, models
@@ -59,19 +64,29 @@ def build_transfer(num_classes, img_size=config.IMG_SIZE, trainable_base=False):
 
 
 if __name__ == "__main__":
-    base_path = Path(sys.argv[1]) if len(sys.argv) > 1 else config.BASE_DIR / "data" / "training"
-    train_ds, val_ds, categories = prepare(base_path, config.IMG_SIZE)
+    from train import DEFAULT_TRAIN_DIR, fit_and_save, resolve_val_dir, setup_gpu
 
-    print("Training custom model")
-    model = build_model(len(categories))
-    model.compile(optimizer="adam", loss="categorical_crossentropy", metrics=["accuracy"])
-    model.summary()
-    model.fit(train_ds, validation_data=val_ds, epochs=1)
-    model.save(config.MODEL_PATH)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("data", nargs="?", default=DEFAULT_TRAIN_DIR)
+    parser.add_argument("--arch", choices=["cnn", "mobilenet"], default="cnn")
+    parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--unfreeze", action="store_true",
+                        help="mobilenet: trenuj też bazę (fine-tuning, użyj małego --lr, np. 1e-5)")
+    parser.add_argument("--val-dir", default=None)
+    parser.add_argument("--output", default=None)
+    args = parser.parse_args()
 
+    setup_gpu()
+    val_dir = resolve_val_dir(args.val_dir)
+    print(f"Walidacja: {val_dir if val_dir else 'losowe 20% zbioru treningowego'}")
+    train_ds, val_ds, categories = prepare(Path(args.data), config.IMG_SIZE, batch_size=args.batch_size, val_dir=val_dir)
 
-    # print("Training custom MobileNetV2")
-    # model = build_transfer(len(categories))
-    # model.compile(optimizer="adam", loss="categorical_crossentropy", metrics=["accuracy"])
-    # model.fit(train_ds, validation_data=val_ds, epochs=1)
-    # model.save(config.MODEL_PATH_MOBILENETV2)
+    if args.arch == "cnn":
+        model = build_model(len(categories))
+        output = args.output or config.BASE_DIR / "models" / "model_cnn.h5"
+    else:
+        model = build_transfer(len(categories), trainable_base=args.unfreeze)
+        output = args.output or config.MODEL_PATH_MOBILENETV2
+    fit_and_save(model, train_ds, val_ds, output, args.epochs, args.lr)
