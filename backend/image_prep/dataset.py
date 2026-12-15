@@ -33,5 +33,3 @@ def prepare(base_path, img_size=(224, 224), batch_size=32, validation_split=0.2,
     # Trening bez cache: cache po batchowaniu zamroziłby kolejność batchy po pierwszej epoce,
     # a przy dużym zbiorze zająłby gigabajty RAM.
     return train_ds.prefetch(autotune), val_ds.cache().prefetch(autotune), categories
-
-print(prepare("../data/trening"))
