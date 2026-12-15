@@ -1,0 +1,14 @@
+[
+  {
+    "id": "cnn",
+    "name": "Custom CNN",
+    "file": "model_cnn.h5",
+    "description": "Small convolutional network trained from scratch (default)."
+  },
+  {
+    "id": "mobilenetv2",
+    "name": "MobileNetV2",
+    "file": "model_MobileNetV2.h5",
+    "description": "Transfer learning from ImageNet."
+  }
+]

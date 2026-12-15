@@ -73,7 +73,7 @@ function PhotoPreview({ file, gradcam, gradcamClass }) {
     );
 }
 
-export default function ResultContainer({ results = [], selectedFiles = [], handleTryAgain }) {
+export default function ResultContainer({ results = [], selectedFiles = [], modelName = "", handleTryAgain }) {
 
     return (
         <div>
@@ -99,7 +99,9 @@ export default function ResultContainer({ results = [], selectedFiles = [], hand
                                             {fileName}
                                         </h3>
 
-                                        <p className="mt-2 text-xs text-gray-500">Inspection results</p>
+                                        <p className="mt-2 text-xs text-gray-500">
+                                            Inspection results{modelName ? <> &middot; Model: <b>{modelName}</b></> : null}
+                                        </p>
 
                                         <div className="mt-3 grid gap-3">
                                             {matches.length === 0 ? (
@@ -107,7 +109,15 @@ export default function ResultContainer({ results = [], selectedFiles = [], hand
                                                     No results for this file
                                                 </div>
                                             ) : (
-                                                matches.map((it, mi) => (
+                                                matches.map((it, mi) => it.error ? (
+                                                    <div
+                                                        key={`err-${index}-${mi}`}
+                                                        role="alert"
+                                                        className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700"
+                                                    >
+                                                        Could not classify this file: {it.error}
+                                                    </div>
+                                                ) : (
                                                     <div
                                                         key={`res-${index}-${mi}`}
                                                         className="p-3 rounded-lg border border-gray-100 bg-gray-50"
@@ -120,7 +130,7 @@ export default function ResultContainer({ results = [], selectedFiles = [], hand
                                                         <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2">
                                                             {Object.keys(labelMap).map((k) => {
                                                                 const value = (it && it[k]) ?? 0;
-                                                                const has = Number(value) > 0;
+                                                                const has = k === topClass(it);
 
                                                                 return (
                                                                     <div
@@ -174,10 +184,13 @@ export default function ResultContainer({ results = [], selectedFiles = [], hand
     );
 }
 
+// Klasa o najwyższym prawdopodobieństwie (dla Grad-CAM backend podaje ją w gradcam_class).
+function topClass(it) {
+    if (it?.gradcam_class && it.gradcam_class in labelMap) return it.gradcam_class;
+    return Object.keys(labelMap).reduce((best, k) => (Number(it?.[k] ?? 0) > Number(it?.[best] ?? 0) ? k : best), "mouse_bite");
+}
+
 function summaryText(it) {
-    const defects = Object.keys(labelMap).filter((k) => Number(it?.[k]) > 0);
-
-    if (defects.length === 0) return "No defects detected";
-
-    return `${defects.length} defect${defects.length > 1 ? "s" : ""}`;
+    const top = topClass(it);
+    return `Most likely: ${labelMap[top]} (${Math.round(Number(it?.[top] ?? 0) * 100)}%)`;
 }

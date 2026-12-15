@@ -7,6 +7,7 @@ from flask import Flask, jsonify, request
 from flask_cors import CORS
 
 import config
+import registry
 from classifier import InvalidImageError, get_classifier
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -20,7 +21,7 @@ CORS(app, origins=config.CORS_ORIGINS)
 # Ustaw PCB_PRELOAD_MODEL=0, aby pominąć (np. w testach).
 if os.environ.get("PCB_PRELOAD_MODEL", "1") == "1":
     get_classifier()
-    log.info("Model loaded from %s", config.MODEL_PATH)
+    log.info("Default model loaded: %s", registry.default_model_id())
 
 
 @app.errorhandler(413)
@@ -33,6 +34,18 @@ def health():
     return jsonify({"status": "ok"})
 
 
+@app.get("/models")
+def models():
+    """Lista modeli do wyboru w interfejsie."""
+    return jsonify({
+        "default": registry.default_model_id(),
+        "models": [
+            {"id": m.id, "name": m.name, "description": m.description, "available": m.available}
+            for m in registry.list_models()
+        ],
+    })
+
+
 @app.post("/")
 def upload_data():
     file = request.files.get("files")
@@ -43,20 +56,28 @@ def upload_data():
     if os.path.splitext(filename)[1].lower() not in config.ALLOWED_EXTENSIONS:
         return jsonify({"error": "unsupported file type (use .jpg, .jpeg or .png)"}), 415
 
+    try:
+        model_id = registry.get_model_info(request.args.get("model")).id
+    except registry.UnknownModelError:
+        return jsonify({"error": f"unknown model: {request.args.get('model')}"}), 400
+
     with_gradcam = request.args.get("gradcam", "1").lower() not in ("0", "false", "no")
     overlay = None
     try:
+        classifier = get_classifier(model_id)
         if with_gradcam:
-            probs, overlay = get_classifier().predict_with_gradcam(file.read())
+            probs, overlay = classifier.predict_with_gradcam(file.read())
         else:
-            probs = get_classifier().predict(file.read())
+            probs = classifier.predict(file.read())
+    except registry.ModelFileMissingError as exc:
+        return jsonify({"error": str(exc)}), 404
     except InvalidImageError as exc:
         return jsonify({"error": str(exc)}), 422
     except Exception:
         log.exception("Prediction failed for %s", filename)
         return jsonify({"error": "prediction failed"}), 500
 
-    result = {"file_name": filename}
+    result = {"file_name": filename, "model": model_id}
     for label, key in config.RESPONSE_KEYS.items():
         result[key] = round(probs.get(label, 0.0), 2)
     if overlay is not None:

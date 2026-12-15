@@ -4,6 +4,8 @@
 
 Aplikacja webowa, która na podstawie zdjęcia płytki drukowanej (PCB) rozpoznaje rodzaj defektu za pomocą sieci neuronowej. Użytkownik wysyła obraz przez interfejs w React, a backend w Flasku zwraca prawdopodobieństwo każdej z sześciu klas wad.
 
+> **Status: work in progress.** W pełni funkcjonalny interfejs, ale z uwagi na używanie przestarzałej już dzisiaj biblioteki tensorflow-keras konieczne jest przepisanie częsci kodu żródłowego innej biblioteki. W tym momencie trwają prace nad przejściem na biblioteke PyTorch.
+
 ## Spis treści
 
 - [Rozpoznawane defekty](#rozpoznawane-defekty)
@@ -49,7 +51,8 @@ Model klasyfikuje obraz do jednej z 6 kategorii (kolejność odpowiada indeksom 
 ├── frontend/                     # interfejs użytkownika (Next.js / React)
 └── backend/
     ├── main.py                   # serwer Flask (endpoint do klasyfikacji)
-    ├── classifier.py             # klasyfikator: model ładowany raz, obraz czytany z pamięci
+    ├── classifier.py             # klasyfikator: modele ładowane leniwie i trzymane w pamięci, obraz czytany z pamięci
+    ├── registry.py               # lista modeli do wyboru (models/models.json)
     ├── config.py                 # ścieżki, rozmiar wejścia, dozwolone rozszerzenia, CORS
     ├── classification.py         # architektury (własna CNN, MobileNetV2) i trenowanie od zera
     ├── train.py                  # douczanie istniejącego modelu, trening na GPU
@@ -58,15 +61,11 @@ Model klasyfikuje obraz do jednej z 6 kategorii (kolejność odpowiada indeksom 
     ├── requirements.txt          # zależności serwera
     ├── requirements-train.txt    # + zależności do trenowania i oceny
     ├── requirements-dev.txt      # + pytest
-    ├── models/                   # modele .h5 i labels.json (nazwy klas w kolejności wyjścia modelu)
+    ├── models/                   # modele .h5, models.json (lista modeli w aplikacji) i labels.json (nazwy klas)
     ├── results/                  # wykresy oceny modeli i mapy Grad-CAM z wiersza poleceń (opcjonalne)
-    ├── image_prep/               # sortowanie danych, przygotowanie zbiorów, trening
+    ├── image_prep/               # przygotowanie danych
     │   ├── sorting.py            # sortowanie plików do folderów klas
-    │   ├── dataset.py            # wczytanie zbioru dla classification.py i train.py
-    │   ├── prepare_datasets.py   # tf.data: balansowanie klas, augmentacja (EfficientNetB0)
-    │   ├── preparation.py        # samodzielny skrypt treningowy EfficientNetB0
-    │   ├── training.py           # trening i fine-tuning (EfficientNetB0)
-    │   └── image_display.py      # podgląd obrazów ze zbioru
+    │   └── dataset.py            # wczytanie zbioru dla classification.py i train.py
     └── tests/                    # testy pytest (API, klasyfikator, architektury, Grad-CAM)
 ```
 
@@ -118,10 +117,12 @@ Klasyfikuje przesłane zdjęcie PCB.
 - **Content-Type:** `multipart/form-data`
 - **Pole formularza:** `files` (plik `.jpg`, `.jpeg` lub `.png`)
 
+- **Parametr adresu `model`** (opcjonalny): id modelu z `GET /models`, np. `POST /?model=mobilenetv2`. Bez niego używany jest model domyślny.
+
 Przykład:
 
 ```bash
-curl -X POST http://127.0.0.1:5000/ -F "files=@plytka.jpg"
+curl -X POST "http://127.0.0.1:5000/?model=mobilenetv2" -F "files=@plytka.jpg"
 ```
 
 Odpowiedź `200 OK`: prawdopodobieństwa klas zaokrąglone do dwóch miejsc po przecinku.
@@ -129,6 +130,7 @@ Odpowiedź `200 OK`: prawdopodobieństwa klas zaokrąglone do dwóch miejsc po p
 ```json
 {
   "file_name": "plytka.jpg",
+  "model": "mobilenetv2",
   "mouse_bite": 0.02,
   "spur": 0.05,
   "missing_hole": 0.01,
@@ -146,13 +148,30 @@ Odpowiedź `200 OK`: prawdopodobieństwa klas zaokrąglone do dwóch miejsc po p
 | Kod | Znaczenie |
 | --- | --- |
 | `200` | klasyfikacja zakończona |
-| `400` | brak przesłanego pliku (`{"error": "no file uploaded"}`) |
+| `400` | brak przesłanego pliku (`{"error": "no file uploaded"}`) albo nieznany model |
 | `413` | plik większy niż limit |
 | `415` | nieobsługiwane rozszerzenie (dozwolone: `.jpg`, `.jpeg`, `.png`) |
+| `404` | plik wybranego modelu nie istnieje na serwerze |
 | `422` | plik nie jest poprawnym obrazem |
 | `500` | błąd klasyfikacji |
 
 Obraz jest przetwarzany w pamięci, bez zapisu na dysk. Klucz odpowiedzi `opencircut` (bez „i”) jest zapisany tak w kodzie, więc frontend powinien go używać w tej formie. Dodatkowo `GET /health` zwraca `{"status": "ok"}`.
+
+### `GET /models`
+
+Zwraca modele dostępne do wyboru (to z nich korzysta lista rozwijana w interfejsie):
+
+```json
+{
+  "default": "cnn",
+  "models": [
+    {"id": "cnn", "name": "Custom CNN", "description": "...", "available": true},
+    {"id": "mobilenetv2", "name": "MobileNetV2", "description": "...", "available": true}
+  ]
+}
+```
+
+`available` oznacza, że plik modelu istnieje na dysku. Każdy model jest wczytywany przy pierwszym użyciu i zostaje w pamięci, więc pierwsze zapytanie z nowym modelem trwa kilka sekund dłużej.
 
 ## Zbiór danych
 
@@ -186,15 +205,24 @@ W `backend/models/` leżą:
 
 | Plik | Opis |
 | --- | --- |
-| `model.h5` | model używany przez serwer: własna sieć CNN (4 bloki Conv-BatchNorm-ReLU, `GlobalAveragePooling`, wejście 224×224) |
-| `model_MobileNetV2.h5` | MobileNetV2 (transfer learning) do porównania, serwer go nie używa |
-| `labels.json` | nazwy klas w kolejności wyjść modelu |
+| `model.h5` | własna sieć CNN (4 bloki Conv-BatchNorm-ReLU, `GlobalAveragePooling`, wejście 224×224), model domyślny |
+| `model_MobileNetV2.h5` | MobileNetV2 (transfer learning) |
+| `models.json` | lista modeli widocznych w aplikacji (patrz niżej) |
+| `labels.json` | nazwy klas w kolejności wyjść modelu (wspólne dla wszystkich modeli) |
+
+W interfejsie nad przyciskiem „Submit" jest lista rozwijana, w której wybierasz model. Wynik pokazuje, którym modelem został policzony. Lista pochodzi z `models/models.json`. Aby dodać własny model, skopiuj plik `.h5` do `backend/models/` i dopisz wpis:
+
+```json
+{ "id": "moj_model", "name": "Mój model", "file": "moj_model.h5", "description": "Krótki opis." }
+```
+
+Pierwszy wpis jest modelem domyślnym (zmienisz to zmienną środowiskową `PCB_DEFAULT_MODEL=<id>`). Model musi mieć 6 wyjść zgodnych z `labels.json` i przyjmować wejście 224×224 w skali 0-255 (normalizacja ma być warstwą wewnątrz modelu, tak jak w modelach z `classification.py`). Plik musi leżeć w `backend/models/`, a nowy wpis zadziała po restarcie serwera.
 
 Augmentacja (odbicia, obrót, powiększenie) i normalizacja (`Rescaling`) są warstwami wewnątrz modeli. Dzięki temu serwer podaje surowe piksele 0-255, a model sam je skaluje. Augmentacja działa tylko w trenowaniu.
 
 Obraz jest zmniejszany w serwerze tak samo jak podczas treningu (`tf.image.resize`, interpolacja dwuliniowa, patrz `classifier.PCBClassifier.preprocess`). Pilnuje tego test `test_preprocess_consistency.py`. Jeśli zmienisz sposób skalowania w jednym miejscu, zmień go też w drugim, bo inaczej model zobaczy w aplikacji inne obrazy niż podczas nauki.
 
-Wyniki treningu (`model_trained.h5`, `model_cnn.h5`) są w `.gitignore`. Aby podmienić model serwera, skopiuj wybrany plik na `models/model.h5` po sprawdzeniu go przez `check_prediction.py`.
+Wyniki treningu (`model_trained.h5`, `model_cnn.h5`) są w `.gitignore`. Aby wystawić taki model w aplikacji, sprawdź go najpierw przez `check_prediction.py`, a potem dopisz do `models/models.json` (możesz też skopiować go na `models/model.h5`, żeby zastąpić model domyślny).
 
 ## Trenowanie i ocena modelu
 
@@ -217,8 +245,6 @@ Skrypty trenujące:
 
 `check_prediction.py` czyta zbiór testowy z `data/testing/` (zmiana przez pierwszy argument) i bierze nazwy klas z `labels.json`. Opcja `--no-show` zapisuje wykresy bez wyświetlania okien. Kolejność klas w `labels.json` musi odpowiadać kolejności wyjść modelu, czyli alfabetycznej kolejności folderów klas.
 
-Pozostałe skrypty w `image_prep/` (`training.py`, `preparation.py`, `prepare_datasets.py`) to wcześniejszy eksperyment z EfficientNetB0 i nie są potrzebne do działania aplikacji.
-
 ## Grad-CAM
 
 Grad-CAM pokazuje, które fragmenty obrazu najbardziej wpłynęły na decyzję modelu. W aplikacji backend dołącza mapę do każdej odpowiedzi (pole `gradcam`, patrz [API](#api)), a frontend wyświetla ją przełącznikiem „Original / Grad-CAM". Nic nie jest zapisywane na dysku.
@@ -229,9 +255,7 @@ Mapy można też wygenerować z wiersza poleceń (działa dla własnej CNN i dla
 python gradcam.py sciezka/do/zdjecia.jpg [--model models/model.h5] [--class-idx 3]
 ```
 
-Wynik trafia wtedy do `results/gradcam/`. Bez `--class-idx` mapa dotyczy klasy przewidzianej przez model, a z nim klasy, którą wskażesz. Przykład:
-
-![Przykład Grad-CAM](backend/results/gradcam/l_light_01_mouse_bite_02_2_600_model_trained_class5_gradcam.png)
+Wynik trafia wtedy do `results/gradcam/`. Bez `--class-idx` mapa dotyczy klasy przewidzianej przez model, a z nim klasy, którą wskażesz.
 
 Obliczenia nie wymagają matplotlib (paleta kolorów jest zaimplementowana w NumPy), więc serwer ma tylko zależności z `requirements.txt`.
 
@@ -276,7 +300,8 @@ Testy sprawdzają walidację żądań (`400`, `415`, `422`), format odpowiedzi (
 
 ## Ograniczenia
 
-- W repozytorium nie ma zapisanych wyników modeli. Zmierz je na własnym zbiorze testowym poleceniem `python check_prediction.py` i traktuj tylko takie liczby jako wiarygodne.
+- Liczby jakości modeli zmierz własnoręcznie na zbiorze testowym poleceniem `python check_prediction.py` i traktuj tylko takie wyniki jako wiarygodne.
+- Modele rozróżniają tylko 6 typów defektów. Nie ma klasy „płytka bez defektu”, więc dla poprawnej płytki wynik też wskaże jakąś klasę (najbardziej prawdopodobną). Interfejs pokazuje ją jako „Most likely”, a nie jako potwierdzony defekt.
 - Model klasyfikuje cały obraz do jednej klasy. Nie wskazuje położenia defektu (do tego służy Grad-CAM jako wskazówka, ale to nie jest detekcja). Obrazy z kilkoma różnymi defektami mogą być klasyfikowane niejednoznacznie.
 - Zbiór pochodzi z jednej serii płytek i warunków oświetlenia, więc wynik na zdjęciach z innego źródła może być gorszy.
 - Modele `.h5` są w repozytorium jako zwykłe pliki, co powiększa historię gita. Przy dalszym rozwoju warto użyć Git LFS albo GitHub Releases.

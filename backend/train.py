@@ -10,6 +10,10 @@ Aby go podmienić, skopiuj plik ręcznie po sprawdzeniu wyników (check_predicti
 import argparse
 from pathlib import Path
 
+import os
+os.environ["TF_XLA_FLAGS"] = "--tf_xla_enable_xla_devices=false"
+os.environ["TF_JIT_PROFILING"] = "false"
+
 import tensorflow as tf
 
 import config
@@ -19,16 +23,18 @@ DEFAULT_TRAIN_DIR = config.BASE_DIR / "data" / "training"
 DEFAULT_VAL_DIR = config.BASE_DIR / "data" / "validation"
 
 
-def setup_gpu():
+def setup_gpu(memory_limit_mb=8192):
     """Wypisuje dostępne GPU i włącza dynamiczną alokację pamięci. Zwraca liczbę GPU."""
     gpus = tf.config.list_physical_devices("GPU")
-    for gpu in gpus:
-        try:
-            tf.config.experimental.set_memory_growth(gpu, True)
-        except RuntimeError:
-            pass  # musi być ustawione przed inicjalizacją GPU
     if gpus:
-        print(f"Używam GPU: {[g.name for g in gpus]}")
+        try:
+            tf.config.set_logical_device_configuration(
+                gpus[0],
+                [tf.config.LogicalDeviceConfiguration(memory_limit=memory_limit_mb)]
+            )
+            print(f"Używam GPU: {[g.name for g in gpus]} (limit: {memory_limit_mb} MB)")
+        except RuntimeError as e:
+            print(f"Nie udało się ustawić limitu GPU: {e}")
     else:
         print("Nie wykryto GPU - trening na CPU (patrz README: trenowanie na GPU).")
     return len(gpus)
@@ -58,7 +64,7 @@ def fit_and_save(model, train_ds, val_ds, output_path, epochs=20, learning_rate=
     return history
 
 
-def train_model(data_path, model_path, output_path, epochs=20, batch_size=32, val_dir=None, learning_rate=1e-3):
+def train_model(data_path, model_path, output_path, epochs=20, batch_size=7, val_dir=None, learning_rate=1e-3):
     setup_gpu()
     val_dir = resolve_val_dir(val_dir)
     print(f"Walidacja: {val_dir if val_dir else 'losowe 20% zbioru treningowego'}")

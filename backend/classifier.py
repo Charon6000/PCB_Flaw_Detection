@@ -2,12 +2,12 @@
 import io
 import json
 import threading
-from functools import lru_cache
 
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 import config
+import registry
 
 
 class InvalidImageError(ValueError):
@@ -66,6 +66,23 @@ class PCBClassifier:
         return {label: float(p) for label, p in zip(self.labels, probs)}, overlay
 
 
-@lru_cache(maxsize=1)
-def get_classifier() -> PCBClassifier:
-    return PCBClassifier()
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def get_classifier(model_id=None) -> PCBClassifier:
+    """Zwraca klasyfikator dla modelu o danym id (domyślnie: model domyślny).
+
+    Każdy model jest wczytywany leniwie, przy pierwszym użyciu, i zostaje w pamięci.
+    Rzuca registry.UnknownModelError dla nieznanego id oraz registry.ModelFileMissingError,
+    gdy plik modelu nie istnieje.
+    """
+    info = registry.get_model_info(model_id)
+    with _cache_lock:
+        clf = _cache.get(info.id)
+        if clf is None:
+            if not info.path.exists():
+                raise registry.ModelFileMissingError(f"model file not found: {info.path.name}")
+            clf = PCBClassifier(model_path=info.path)
+            _cache[info.id] = clf
+    return clf

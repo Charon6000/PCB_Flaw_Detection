@@ -56,7 +56,7 @@ def build_transfer(num_classes, img_size=config.IMG_SIZE, trainable_base=False):
     base.trainable = trainable_base
     inputs = layers.Input(shape=(*img_size, 3))
     x = augmentation()(inputs)
-    x = layers.Rescaling(1 / 127.5, offset=-1)(x)   # to samo, co preprocess_input MobileNetV2
+    x = layers.Rescaling(1 / 127.5, offset=-1)(x)
     x = base(x, training=False)
     x = layers.GlobalAveragePooling2D()(x)
     x = layers.Dropout(0.3)(x)

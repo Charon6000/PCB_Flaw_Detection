@@ -9,6 +9,13 @@ MODEL_PATH = Path(os.environ.get("PCB_MODEL_PATH", BASE_DIR / "models" / "model.
 MODEL_PATH_MOBILENETV2 = Path(os.environ.get("PCB_MODEL_PATH_MOBILENETV2", BASE_DIR / "models" / "model_MobileNetV2.h5"))
 LABELS_PATH = BASE_DIR / "models" / "labels.json"
 
+# Lista modeli dostępnych w aplikacji (wybór w interfejsie). Plik models/models.json opisuje je jawnie,
+# więc losowy plik .h5 wrzucony do folderu nie staje się od razu dostępny przez API.
+MODELS_DIR = BASE_DIR / "models"
+MANIFEST_PATH = MODELS_DIR / "models.json"
+# Model domyślny (id z models.json); bez tej zmiennej pierwszy wpis z listy.
+DEFAULT_MODEL_ID = os.environ.get("PCB_DEFAULT_MODEL")
+
 # Rozmiar wejścia modelu (wysokość, szerokość).
 IMG_SIZE = (224, 224)
 

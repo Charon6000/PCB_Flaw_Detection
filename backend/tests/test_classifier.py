@@ -5,7 +5,8 @@ import pytest
 from PIL import Image
 
 import config
-from classifier import InvalidImageError, PCBClassifier
+import registry
+from classifier import InvalidImageError, PCBClassifier, get_classifier
 
 
 def test_preprocess_shape_and_range():
@@ -43,3 +44,20 @@ def test_real_model_gradcam_matches_predict():
     for label in probs:
         assert abs(probs[label] - probs_gc[label]) < 1e-4
     assert overlay.mode == "RGB" and max(overlay.size) == 100
+
+
+@pytest.mark.skipif(not all(m.available for m in registry.list_models()), reason="brak plików modeli")
+@pytest.mark.parametrize("model_id", [m.id for m in registry.list_models()])
+def test_every_listed_model_predicts_with_gradcam(model_id):
+    clf = get_classifier(model_id)
+    assert get_classifier(model_id) is clf  # drugi raz z pamięci podręcznej
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 200), "darkgreen").save(buf, "PNG")
+    probs, overlay = clf.predict_with_gradcam(buf.getvalue(), max_side=100)
+    assert len(probs) == 6 and abs(sum(probs.values()) - 1) < 1e-3
+    assert max(overlay.size) == 100
+
+
+def test_unknown_model_id_raises():
+    with pytest.raises(registry.UnknownModelError):
+        get_classifier("no-such-model")
